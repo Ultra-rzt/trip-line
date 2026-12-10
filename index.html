@@ -1,6 +1,8 @@
 <!doctype html>
 <html data-page-node-id="20c5IxergCsUlilKnYR7bS" lang="zh-CN">
 <head data-page-node-id="xcPklR4fkoxF2GgOBzoCwH">
+<!-- 站点内置的高德 Key：由同目录 amap-config.js 提供，所有访客共用；缺失或留空时走内置 3D 地球 -->
+<script src="./amap-config.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>行程线 · 3D 行程工作台</title>
@@ -556,6 +558,17 @@ var SPOT_MODES = ['步行','地铁','公交','打车','自驾','骑行','轮渡'
 var LS_DATA = 'wb_trip_workbench_v1';
 var LS_KEY = 'wb_amap_key';
 var LS_SEC = 'wb_amap_sec';
+/* ---------- 站点内置高德 Key：站点所有者申请一次，所有访客共用 ----------
+   由同目录下的 amap-config.js 注入（window.__TRIP_AMAP）。
+   文件不存在 / 内容为空时，任何人仍然可以用内置 3D 地球，不受影响。 */
+var builtinAmapKey = '', builtinAmapSec = '';
+try{
+  var _ac = (typeof window!=='undefined') ? (window.__TRIP_AMAP||null) : null;
+  if(_ac){
+    builtinAmapKey = String(_ac.key||'').trim();
+    builtinAmapSec = String(_ac.sec||_ac.securityJsCode||'').trim();
+  }
+}catch(e){}
 var CITY_COORDS = {
   '汕头':[23.354,116.682],'潮州':[23.658,116.622],'揭阳':[23.549,116.373],'汕尾':[22.786,115.375],
   '广州':[23.129,113.264],'深圳':[22.543,114.058],'珠海':[22.271,113.577],'佛山':[23.021,113.122],
@@ -843,9 +856,15 @@ var MAP = {
   unpick:function(){ if(MAP.impl && MAP.impl.unpick) MAP.impl.unpick(); }
 };
 var amapKey=null, amapSec=null, amapSDKReady=false, amapGeo=null;
+var amapSrc='none';   /* none | site（站点内置） | self（访客自填） */
 
 function readKey(){
-  try{ amapKey=localStorage.getItem(LS_KEY)||''; amapSec=localStorage.getItem(LS_SEC)||''; }catch(e){ amapKey=''; amapSec=''; }
+  var uk='', us='';
+  try{ uk=localStorage.getItem(LS_KEY)||''; us=localStorage.getItem(LS_SEC)||''; }catch(e){ uk=''; us=''; }
+  /* 访客自己填的优先（少数人想用自己的配额），否则用站点内置的 */
+  if(uk){ amapKey=uk; amapSec=us; amapSrc='self'; }
+  else if(builtinAmapKey){ amapKey=builtinAmapKey; amapSec=builtinAmapSec; amapSrc='site'; }
+  else { amapKey=''; amapSec=''; amapSrc='none'; }
 }
 function saveKey(k,s){
   amapKey=k||''; amapSec=s||'';
@@ -1617,14 +1636,22 @@ async function initMap(){
       initAmap();
       setSync('ok','已同步');
       document.getElementById('keyPill').style.display='none';
+      document.body.classList.remove('no-key');
       return;
     }catch(e){
-      toast('高德地图加载失败：'+e.message+'，已切到内置地球');
-      console.warn(e);
+      /* 站点内置 Key 失效（域名白名单没覆盖 / 配额用尽）时，不要叫访客去申请 Key，
+         只安静地退回内置地球；自填 Key 失败才提示具体原因。 */
+      if(amapSrc==='site'){
+        toast('实景底图暂时不可用，已切到内置 3D 地球');
+      }else{
+        toast('高德地图加载失败：'+e.message+'，已切到内置地球');
+      }
+      console.warn('[amap]', e && e.message, 'src='+amapSrc);
     }
   }
   initGlobe();
-  document.getElementById('keyPill').style.display='flex';
+  if(amapSrc==='none'){ document.getElementById('keyPill').style.display='flex'; }
+  else { document.getElementById('keyPill').style.display='none'; }
   document.body.classList.add('no-key');
 }
 
@@ -2397,26 +2424,37 @@ function openCellForm(cell,def){
 /* ---- 地图设置 ---- */
 function openMapSettings(){
   var isAmap = MAP.kind==='amap';
+  var srcName = amapSrc==='self' ? '你自填的 Key' : (amapSrc==='site' ? '站点内置 Key（共用）' : '内置 3D 地球');
   var html=
     '<div class="tt">'+
       '<b>首页地图</b>：接入高德 Web 端 JS API 后，是可俯仰、可旋转、可缩放的 3D 实景底图；放大到 16 级以上会出现 3D 建筑体块。'+
       '<br>没有 Key 时自动使用内置 3D 地球（真实海岸线，可旋转缩放，但没有街道与建筑）。'+
     '</div>'+
-    '<div class="tt" style="border-left-color:rgba(110,168,254,.6)">'+
-      '<b>怎么申请（免费，约 3 分钟）</b><br>'+
-      '1. 打开 <a href="https://console.amap.com/dev/key/app" target="_blank" rel="noopener">console.amap.com</a>，创建应用 → 添加 Key<br>'+
-      '2. 服务平台选 <code>Web端(JS API)</code>；域名白名单填你自己的域名（GitHub Pages 就填 <code>*.github.io</code>）<br>'+
-      '3. 复制 <b>Key</b> 与同一页的 <b>安全密钥 jscode</b>，填到下面'+
-    '</div>'+
-    field('key','高德 Key','text',amapKey,{ph:'一串 32 位字符'})+
-    field('sec','安全密钥（securityJsCode）','text',amapSec,{ph:'高德 2021 年后申请都要求配套安全密钥'})+
-    '<div class="hint">Key 只存在你这台设备的 localStorage，不会写进数据表。当前地图源：<b>'+(isAmap?'高德 3D':'内置 3D 地球')+'</b></div>';
+    (amapSrc==='site' ?
+      '<div class="tt" style="border-left-color:rgba(110,168,254,.6)">'+
+        '<b>本站已经内置了共用的高德 Key</b>，所以你不用去申请，直接用就行。'+
+        '<br>下面两格<b>留空</b>即可。只有想让地图走你自己的配额（或你在调试）时，才填自己的 Key。'+
+      '</div>'
+      :
+      (amapSrc==='none' ?
+        '<div class="tt" style="border-left-color:rgba(110,168,254,.6)">'+
+          '<b>本站还没配高德 Key</b>。正确做法是站点所有者申请一次、填进同目录的 <code>amap-config.js</code>，之后所有访客都不用再管。'+
+          '<br>申请要点：服务平台选 <code>Web端(JS API)</code>；域名白名单填你的站点域名，多个用英文分号隔开（例如 <code>ultra-rzt.github.io;localhost;127.0.0.1</code>）；连同 <b>安全密钥 jscode</b> 一起填。'+
+        '</div>'
+        :
+        '<div class="tt" style="border-left-color:rgba(255,196,110,.6)">你现在用的是自己填的 Key，只存在这台设备上。清空后会回到站点内置 Key。</div>'
+      )
+    )+
+    '<div class="hint">当前底图源：<b>'+srcName+'</b>'+(isAmap?' · 高德 3D':(amapSrc==='none'?'':' · 没加载成功，已退回内置地球'))+'</div>'+
+    field('key','高德 Key（可留空）','text',amapSrc==='self'?amapKey:'',{ph:amapSrc==='site'?'留空 = 用站点内置 Key':'一串 32 位字符'})+
+    field('sec','安全密钥 jscode（可留空）','text',amapSrc==='self'?amapSec:'',{ph:amapSrc==='site'?'留空 = 用站点内置 Key':'高德 2021 年后申请都要求配套安全密钥'});
   openModal('地图设置', html, async function(){
-    saveKey(String(fv('key')).trim(), String(fv('sec')).trim());
+    var k=String(fv('key')).trim(), sec=String(fv('sec')).trim();
+    saveKey(k, sec);
     closeModal();
-    toast(amapKey?'正在加载高德 3D…':'已清空 Key，切回内置地球');
+    toast(k?'正在加载你的高德 Key…':'已恢复默认底图');
     location.reload();
-  }, (amapKey||isAmap)? {label:'清空 Key',onClick:function(){ saveKey('',''); location.reload(); }} : null);
+  }, (amapSrc==='self'||isAmap&&!amapKey)? {label:'清除我的 Key',onClick:function(){ saveKey('',''); location.reload(); }} : null);
 }
 
 /* ================= 导出 ================= */
